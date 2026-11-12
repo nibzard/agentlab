@@ -367,6 +367,30 @@ Each stdout line is one message object.
 | `message` | Always | Human-readable detail. |
 | `code` | Optional | Machine code from the daemon. |
 | `details` | Optional | Extra context. |
+| `verdict` | Optional | Typed connection verdict. See below. |
+
+#### Connection verdict
+
+When the CLI can classify a failure along the four connection dimensions, the
+error envelope carries a `verdict` object. Branch on these values instead of
+parsing `message` text:
+
+```json
+{"error":"failed to request GET /v1/status via host:8845: dial tcp: timeout",
+ "verdict":{"reachability":"timeout","auth":"unknown","scope":"unknown","liveness":"unknown"}}
+```
+
+| Field | Values | Meaning |
+| --- | --- | --- |
+| `reachability` | `reachable`, `unreachable`, `timeout`, `unknown` | Did the transport reach the daemon. `unknown` means the outcome was not decided, for example a client-side cancel. |
+| `auth` | `valid`, `missing`, `invalid`, `expired`, `revoked`, `unknown` | Credential decision. |
+| `scope` | `sufficient`, `insufficient`, `unknown` | Authorization decision. Covers token scope and source-address policy; `auth` tells them apart (`valid` points to token scope, `unknown` to a source-address rule). |
+| `liveness` | `running`, `booting`, `stopped`, `unknown` | Sandbox target state, when probed. Only definite power-off states report `stopped`; uncertain states report `unknown`. |
+
+Run `agentlab doctor reachability [--sandbox VMID] [--json]` to probe all four
+dimensions directly. It exits `0` when the daemon is reachable and no dimension
+has a definite negative value, and `1` otherwise. Liveness is reported
+information and never changes the exit code.
 
 ## Pitfalls
 
@@ -428,6 +452,11 @@ unknown protocol or API schema version. An older daemon without discovery return
 `capabilities_unavailable`; inspect `agentlab schema` or upgrade the daemon.
 Authentication and authorization errors remain errors. The client does not retry
 through another transport.
+
+The `typed_connection_verdicts` feature reports that the daemon attaches a
+`verdict` object to authentication and authorization error responses. When the
+feature is false or absent, the CLI derives a minimal verdict from the error
+code instead.
 
 ## Keyed job submissions
 

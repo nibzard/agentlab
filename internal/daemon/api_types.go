@@ -17,6 +17,7 @@ type V1ErrorResponse struct {
 	Code                string                           `json:"code,omitempty"`
 	Message             string                           `json:"message,omitempty"`
 	Details             string                           `json:"details,omitempty"`
+	Verdict             *protocol.ConnectionVerdict      `json:"verdict,omitempty"`
 }
 
 type V1StatusArtifacts struct {

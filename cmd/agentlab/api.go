@@ -30,6 +30,7 @@ import (
 	"github.com/agentlab/agentlab/internal/protocol"
 	tb "github.com/agentlab/agentlab/internal/templatebuild"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -47,6 +48,9 @@ const (
 	apiErrorCodeValidationMalformedJSON = "v1/validation/malformed_json"
 	apiErrorCodeAuthUnauthorized        = "v1/auth/unauthorized"
 	apiErrorCodeAuthForbidden           = "v1/auth/forbidden"
+	apiErrorCodeAuthMissingBearerToken  = "v1/auth/missing_bearer_token"
+	apiErrorCodeAuthInvalidBearerToken  = "v1/auth/invalid_bearer_token"
+	apiErrorCodeAuthRemoteAddress       = "v1/auth/remote_address_denied"
 	apiErrorCodeResourceNotFound        = "v1/resource/not_found"
 	apiErrorCodeConflict                = "v1/resource/conflict"
 	apiErrorCodeValidationConflict      = "v1/validation/conflict"
@@ -77,6 +81,7 @@ type apiError struct {
 	Code                string                           `json:"code,omitempty"`
 	Message             string                           `json:"message,omitempty"`
 	Details             string                           `json:"details,omitempty"`
+	Verdict             *protocol.ConnectionVerdict      `json:"verdict,omitempty"`
 }
 
 type apiResponseError struct {
@@ -90,6 +95,7 @@ type apiResponseError struct {
 	Code                string
 	Message             string
 	Details             string
+	Verdict             *protocol.ConnectionVerdict
 }
 
 func (e apiResponseError) Error() string {
@@ -106,15 +112,120 @@ func (e apiResponseError) Error() string {
 }
 
 func (e apiResponseError) ErrorMetadata() map[string]any {
+	var metadata map[string]any
 	switch e.Code {
 	case "v1/auth/token_revoked", "v1/auth/token_expired":
-		return map[string]any{"state": "blocked", "requirement": "daemon_credential"}
+		metadata = map[string]any{"state": "blocked", "requirement": "daemon_credential"}
 	case "v1/auth/credential_status_unavailable":
-		return map[string]any{"state": "blocked", "requirement": "credential_status_store"}
+		metadata = map[string]any{"state": "blocked", "requirement": "credential_status_store"}
 	case "v1/auth/server_identity_mismatch", "v1/auth/server_identity_unavailable":
-		return map[string]any{"state": "blocked", "requirement": "verified_server_identity", "action": e.Action}
-	default:
+		metadata = map[string]any{"state": "blocked", "requirement": "verified_server_identity", "action": e.Action}
+	}
+	if e.Verdict != nil {
+		if metadata == nil {
+			metadata = map[string]any{}
+		}
+		metadata["verdict"] = e.Verdict
+	}
+	return metadata
+}
+
+// transportError wraps a transport failure with a typed connection verdict.
+// Its message matches the historical wrap format so existing output and tests
+// are unchanged; the verdict adds the structured classification on top.
+type transportError struct {
+	method  string
+	path    string
+	target  string
+	verdict *protocol.ConnectionVerdict
+	err     error
+}
+
+func (e *transportError) Error() string {
+	return fmt.Sprintf("failed to request %s %s via %s: %v", e.method, e.path, e.target, e.err)
+}
+
+func (e *transportError) Unwrap() error { return e.err }
+
+func (e *transportError) ErrorMetadata() map[string]any {
+	if e.verdict == nil {
 		return nil
+	}
+	return map[string]any{"verdict": e.verdict}
+}
+
+// classifyTransportError derives the reachability verdict from the error
+// chain, never from message text. A canceled context says nothing about the
+// link: the client itself aborted, so the verdict stays unknown.
+func classifyTransportError(err error) *protocol.ConnectionVerdict {
+	verdict := &protocol.ConnectionVerdict{
+		Reachability: protocol.ReachabilityUnreachable,
+		Auth:         protocol.AuthUnknown,
+		Scope:        protocol.ScopeUnknown,
+		Liveness:     protocol.LivenessUnknown,
+	}
+	if err == nil {
+		return verdict
+	}
+	if errors.Is(err, context.Canceled) {
+		verdict.Reachability = protocol.ReachabilityUnknown
+		return verdict
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		verdict.Reachability = protocol.ReachabilityTimeout
+		return verdict
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		verdict.Reachability = protocol.ReachabilityTimeout
+	}
+	return verdict
+}
+
+// verdictFromAPIError derives a minimal verdict from the HTTP status and error
+// code when the daemon did not send one (older daemons). Status takes
+// precedence: a 401 always means the credential was not accepted, even when
+// the client-side code inference mislabeled it.
+func verdictFromAPIError(status int, code string) *protocol.ConnectionVerdict {
+	verdict := &protocol.ConnectionVerdict{
+		Reachability: protocol.ReachabilityReachable,
+		Auth:         protocol.AuthUnknown,
+		Scope:        protocol.ScopeUnknown,
+		Liveness:     protocol.LivenessUnknown,
+	}
+	switch {
+	case status == http.StatusUnauthorized:
+		switch code {
+		case apiErrorCodeAuthMissingBearerToken:
+			verdict.Auth = protocol.AuthMissing
+		case "v1/auth/token_expired":
+			verdict.Auth = protocol.AuthExpired
+		case "v1/auth/token_revoked":
+			verdict.Auth = protocol.AuthRevoked
+		default:
+			verdict.Auth = protocol.AuthInvalid
+		}
+	case status == http.StatusForbidden:
+		// A 403 proves authorization failed. For a scope denial the
+		// credential was accepted; for a source-address denial it was
+		// never examined, so Auth stays unknown there.
+		verdict.Scope = protocol.ScopeInsufficient
+		if code != apiErrorCodeAuthRemoteAddress {
+			verdict.Auth = protocol.AuthValid
+		}
+	}
+	return verdict
+}
+
+// knownReachability reports whether v is one of the defined reachability
+// values. A server-sent verdict without a usable reachability value is
+// treated as absent so the derived verdict applies.
+func knownReachability(v string) bool {
+	switch v {
+	case protocol.ReachabilityReachable, protocol.ReachabilityUnreachable, protocol.ReachabilityTimeout, protocol.ReachabilityUnknown:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -828,7 +939,7 @@ func (c *apiClient) doJSON(ctx context.Context, method, path string, payload any
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to request %s %s via %s: %w", method, path, c.target(), err)
+		return nil, &transportError{method: method, path: path, target: c.target(), verdict: classifyTransportError(err), err: err}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
@@ -869,7 +980,7 @@ func (c *apiClient) doRequest(ctx context.Context, method, path string, body io.
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to request %s %s via %s: %w", method, path, c.target(), err)
+		return nil, &transportError{method: method, path: path, target: c.target(), verdict: classifyTransportError(err), err: err}
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		_ = resp.Body.Close()
@@ -918,6 +1029,10 @@ func parseAPIError(status int, data []byte) error {
 				if code == "" {
 					code = apiErrorCode(status, msg)
 				}
+				verdict := apiErr.Verdict
+				if verdict == nil || !knownReachability(verdict.Reachability) {
+					verdict = verdictFromAPIError(status, code)
+				}
 				return apiResponseError{
 					StorageOperation: apiErr.StorageOperation, WorkspaceFork: apiErr.WorkspaceFork, Action: apiErr.Action, Retryable: apiErr.Retryable, WorkspaceAllocation: apiErr.WorkspaceAllocation,
 					Status:  status,
@@ -925,6 +1040,7 @@ func parseAPIError(status int, data []byte) error {
 					Code:    code,
 					Message: msg,
 					Details: strings.TrimSpace(apiErr.Details),
+					Verdict: verdict,
 				}
 			}
 		}
@@ -952,13 +1068,13 @@ func apiErrorCode(status int, message string) string {
 	case strings.Contains(normalized, "malformed"):
 		return apiErrorCodeValidationMalformedJSON
 	case strings.Contains(normalized, "missing bearer token"):
-		return apiErrorCodeAuthUnauthorized
+		return apiErrorCodeAuthMissingBearerToken
 	case strings.Contains(normalized, "invalid bearer token"):
-		return apiErrorCodeAuthForbidden
+		return apiErrorCodeAuthInvalidBearerToken
 	case strings.Contains(normalized, "forbidden"):
 		return apiErrorCodeAuthForbidden
 	case strings.Contains(normalized, "remote address not allowed"):
-		return apiErrorCodeAuthForbidden
+		return apiErrorCodeAuthRemoteAddress
 	case strings.Contains(normalized, "not found"):
 		return apiErrorCodeResourceNotFound
 	case strings.Contains(normalized, "conflict"):

@@ -58,7 +58,7 @@ var (
 		"job", "sandbox", "workspace", "session", "template",
 		"profile", "secrets", "msg", "ssh", "logs",
 		"setup", "operation", "connect", "disconnect", "context", "dashboard", "token", "integration",
-		"user", "team", "defaults", "version", "completion",
+		"user", "team", "defaults", "version", "completion", "doctor",
 	}
 
 	skillSubcommands   = []string{"show", "export"}
@@ -128,6 +128,10 @@ _agentlab_completion() {
 
 	# Flag completions per command
 	case "$cmd" in
+        doctor)
+            COMPREPLY=($(compgen -W "reachability --sandbox --json --help" -- "$cur"))
+            return
+            ;;
         context)
             if [[ "$prev" == "--credential-store" ]]; then
                 COMPREPLY=($(compgen -W "auto os file" -- "$cur"))
@@ -371,6 +375,7 @@ _agentlab() {
 				'team:Manage teams'
 				'defaults:Set CLI preferences'
 				'version:Show version info'
+				'doctor:Typed connection diagnostics'
 				'completion:Generate shell completions'
 			)
 			_describe 'command' commands
@@ -379,6 +384,12 @@ _agentlab() {
 			case $words[1] in
                 context)
                     _arguments '--credential-store[Credential storage]:store:(auto os file)' '1:subcommand:(list use credentials credentials-pending credentials-cleanup)'
+                    ;;
+                doctor)
+                    case $words[2] in
+                        reachability) _arguments '--sandbox[Sandbox VMID to probe]:vmid:' ;;
+                        *) _describe 'doctor subcommand' '(reachability)' ;;
+                    esac
                     ;;
                 connect)
                     _arguments '--credential-store[Credential storage]:store:(auto os file)' '--token-stdin[Read credential from protected stdin]' '--context[Save named context]:name:'
@@ -498,6 +509,9 @@ complete -c agentlab -n '__fish_use_subcommand' -a 'team' -d 'Manage teams'
 complete -c agentlab -n '__fish_use_subcommand' -a 'defaults' -d 'CLI preferences'
 complete -c agentlab -n '__fish_use_subcommand' -a 'version' -d 'Show version'
 complete -c agentlab -n '__fish_use_subcommand' -a 'completion' -d 'Shell completions'
+complete -c agentlab -n '__fish_use_subcommand' -a 'doctor' -d 'Connection diagnostics'
+complete -c agentlab -n '__fish_seen_subcommand_from doctor' -a 'reachability' -d 'Probe daemon reachability'
+complete -c agentlab -n '__fish_seen_subcommand_from doctor; and __fish_seen_subcommand_from reachability' -l sandbox -r -d 'Sandbox VMID to also probe'
 
 # Global flags
 complete -c agentlab -l endpoint -d 'Control plane endpoint' -r

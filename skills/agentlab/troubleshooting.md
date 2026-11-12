@@ -8,6 +8,23 @@ features, and active work need different responses.
 Request only the requirement that is missing. Keep credential values out of chat.
 Do not repeat a blocked request while its prerequisite remains unchanged.
 
+When an error carries a `verdict` object, branch on its typed values before
+reading the message: `reachability` (`reachable`, `unreachable`, `timeout`,
+`unknown`) separates link problems from daemon answers, `auth` (`missing`,
+`invalid`, `expired`, `revoked`) names the credential problem, and `scope`
+equals `insufficient` when authorization failed (`auth: valid` means the token
+was accepted and lacks permission; `auth: unknown` points to a source-address
+rule). When a wait or request times out and you must tell a dead daemon from a
+dead sandbox, run:
+
+```bash
+agentlab doctor reachability --sandbox 101 --json
+```
+
+It reports all four dimensions, including sandbox `liveness` from the daemon
+state machine. `booting` means the guest is not ready yet; wait and re-probe
+instead of treating it as a failure.
+
 If a connection attempt fails, preserve the working context. If a state-changing
 request times out, inspect durable state before creating replacement work.
 Reuse the original job request key or setup request key with the same inputs.

@@ -29,6 +29,7 @@ func TestCapabilitiesPreservesScopedAuthorization(t *testing.T) {
 	require.Equal(t, claims.ExpiresAt, result.Authorization.ExpiresAt)
 	require.Equal(t, result.ServerIdentity != "", result.Features["idempotent_job_submission"])
 	require.False(t, result.Features["idempotent_workspace_create"])
+	require.True(t, result.Features["typed_connection_verdicts"])
 	require.NotContains(t, response.Body.String(), actor.Token.Raw)
 	actor.Token.Claims.Commands = []string{"sandbox.read"}
 	denied := httptest.NewRecorder()

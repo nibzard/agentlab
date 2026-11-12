@@ -226,6 +226,7 @@ curl -H "X-AgentLab-Sandbox-Secret: $SANDBOX_SECRET" \
 - The local Unix socket is the trusted full-access path and bypasses network auth.
 - The remote TCP control listener requires a bearer token (`control_auth_token`) and, for wildcard binds, a CIDR allowlist (`control_allow_cidrs`). The auth middleware accepts SSH-signed tokens from `authorized_keys_path` plus the legacy bearer token.
 - Server errors return a stable envelope with `error`, `code`, and `message` fields. Redacted details require the `X-AgentLab-Debug: true` request header.
+- Authentication and authorization failures also carry a `verdict` object with four typed values: `reachability` (`reachable`, `unreachable`, `timeout`, or `unknown`), `auth` (`valid`, `missing`, `invalid`, `expired`, `revoked`, or `unknown`), `scope` (`sufficient`, `insufficient`, or `unknown`), and `liveness` (`running`, `booting`, `stopped`, or `unknown`). Authorization denials carry `auth: valid` with `scope: insufficient`; `auth: unknown` with `scope: insufficient` marks a source-address rule. Use these to triage without parsing `message` text. Advertised by the `typed_connection_verdicts` capability.
 
 For the trust model behind these rules, see [security.md](security.md) and [../explanation/control-plane-and-trust-boundaries.md](../explanation/control-plane-and-trust-boundaries.md).
 

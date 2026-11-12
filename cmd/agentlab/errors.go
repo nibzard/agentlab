@@ -5,8 +5,11 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"strings"
+
+	"github.com/agentlab/agentlab/internal/protocol"
 )
 
 type printedJSONOnlyError struct {
@@ -157,6 +160,37 @@ func normalizeHints(hints []string) []string {
 		out = append(out, value)
 	}
 	return out
+}
+
+// verdictLine renders the typed connection verdict carried by err, or "" when
+// the error has none.
+func verdictLine(err error) string {
+	var transport *transportError
+	if errors.As(err, &transport) && transport.verdict != nil {
+		return formatVerdict(*transport.verdict)
+	}
+	var apiErr apiResponseError
+	if errors.As(err, &apiErr) && apiErr.Verdict != nil {
+		return formatVerdict(*apiErr.Verdict)
+	}
+	return ""
+}
+
+// withVerdictHint attaches the verdict line as a hint so text-mode error
+// output carries the structured classification without changing printError.
+func withVerdictHint(err error) error {
+	if err == nil {
+		return nil
+	}
+	line := verdictLine(err)
+	if line == "" {
+		return err
+	}
+	return withHints(err, "verdict: "+line)
+}
+
+func formatVerdict(v protocol.ConnectionVerdict) string {
+	return fmt.Sprintf("reachability=%s auth=%s scope=%s liveness=%s", v.Reachability, v.Auth, v.Scope, v.Liveness)
 }
 
 func printError(w io.Writer, msg, next string, hints []string) {

@@ -50,6 +50,6 @@ func (api *ControlAPI) handleCapabilities(w http.ResponseWriter, r *http.Request
 		"repository_result_recovery": api.artifactRoot != "",
 		"repository_result_cleanup":  api.artifactRoot != "",
 		"jobs":                       true, "standalone_sandboxes": true, "scoped_tokens": true, "server_identity": identity != "",
-		"idempotent_job_submission": identity != "", "idempotent_workspace_create": identity != "" && api.workspaceMgr != nil, "idempotent_branch_sessions": false, "repository_upload": api.artifactRoot != "", "repository_snapshot_jobs": api.artifactRoot != "", "repository_results": api.artifactRoot != "", "job_test_commands": true, "repository_transfer": false, "token_revocation": identity != "" && api.store != nil, "token_renewal": identity != "" && api.store != nil, "legacy_token_revocation": false, "tailcat": false,
+		"idempotent_job_submission": identity != "", "idempotent_workspace_create": identity != "" && api.workspaceMgr != nil, "idempotent_branch_sessions": false, "repository_upload": api.artifactRoot != "", "repository_snapshot_jobs": api.artifactRoot != "", "repository_results": api.artifactRoot != "", "job_test_commands": true, "repository_transfer": false, "token_revocation": identity != "" && api.store != nil, "token_renewal": identity != "" && api.store != nil, "legacy_token_revocation": false, "tailcat": false, "typed_connection_verdicts": true,
 	}})
 }

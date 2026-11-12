@@ -79,6 +79,7 @@ Usage:
   agentlab skill show [--json]
   agentlab skill export [--out DIRECTORY] [--json]
   agentlab capabilities [--json]
+  agentlab [--endpoint URL] [--token TOKEN] [--socket PATH] [--json] [--timeout DURATION] doctor reachability [--sandbox <vmid>]
   agentlab job result JOB_ID [--out DIRECTORY] [--json]
   agentlab setup --host HOST --repo PATH [--plan] [--no-wait] [--request-id KEY]
   agentlab operation <show|resume|cancel> ID
@@ -167,7 +168,9 @@ Global Flags:
   --timeout       Request timeout (e.g. 30s, 2m)
 
 Errors:
-  When --json is set, errors are emitted as: {"error":"message","code":"...","message":"...","details":"..."}
+  When --json is set, errors are emitted as: {"error":"message","code":"...","message":"...","details":"...","verdict":{"reachability":"...","auth":"...","scope":"...","liveness":"..."}}
+  The verdict object is present when the failure was classified along the four
+  connection dimensions; run agentlab doctor reachability to probe them directly.
 
 Exit codes:
   0: Success or help displayed
@@ -213,6 +216,9 @@ func main() {
 			printUsage()
 			return
 		}
+		if !opts.jsonOutput {
+			err = withVerdictHint(err)
+		}
 		msg, next, hints := describeError(err)
 		if opts.jsonOutput {
 			writeJSONError(os.Stdout, err)
@@ -249,6 +255,9 @@ func main() {
 	if err := dispatch(ctx, args, base); err != nil {
 		if errors.Is(err, errHelp) || errors.Is(err, errCommandValidated) {
 			return
+		}
+		if !opts.jsonOutput {
+			err = withVerdictHint(err)
 		}
 		msg, next, hints := describeError(err)
 		if opts.jsonOutput {
@@ -396,6 +405,8 @@ func dispatch(ctx context.Context, args []string, base commonFlags) error {
 		return runSkillCommand(ctx, args[1:], base)
 	case "capabilities":
 		return runCapabilitiesCommand(ctx, args[1:], base)
+	case "doctor":
+		return withDefaultNext(runDoctorCommand(ctx, args[1:], base), "agentlab doctor --help")
 	case "schema":
 		return withDefaultNext(runSchemaCommand(ctx, args[1:], base), "agentlab schema --help")
 	case "init":
@@ -454,7 +465,7 @@ func dispatch(ctx context.Context, args []string, base commonFlags) error {
 		if !base.jsonOutput {
 			printUsage()
 		}
-		return unknownCommandError(args[0], []string{"repo", "skill", "capabilities", "setup", "operation", "context", "dashboard", "new", "rm", "show", "start", "stop", "status", "schema", "init", "bootstrap", "job", "sandbox", "workspace", "session", "profile", "secrets", "msg", "ssh", "logs", "connect", "disconnect", "token", "integration", "user", "team", "defaults", "version", "completion", "pool"})
+		return unknownCommandError(args[0], []string{"repo", "skill", "capabilities", "doctor", "setup", "operation", "context", "dashboard", "new", "rm", "show", "start", "stop", "status", "schema", "init", "bootstrap", "job", "sandbox", "workspace", "session", "profile", "secrets", "msg", "ssh", "logs", "connect", "disconnect", "token", "integration", "user", "team", "defaults", "version", "completion", "pool"})
 	}
 }
 

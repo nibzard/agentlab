@@ -2,9 +2,11 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 
 	"github.com/agentlab/agentlab/internal/auth"
+	"github.com/agentlab/agentlab/internal/protocol"
 )
 
 // Network authorization for the control API (review C1).
@@ -180,9 +182,20 @@ func authorizeStandalone(w http.ResponseWriter, r *http.Request, perm string, gl
 }
 
 // writeAuthzDenied writes a uniform 403 for an authorization failure. It avoids
-// echoing the token or scope details.
+// echoing the token or scope details. The typed verdict records that the
+// credential itself was accepted (auth valid) but the request was not
+// authorized (scope insufficient).
 func writeAuthzDenied(w http.ResponseWriter, perm string) {
-	writeError(w, http.StatusForbidden, "token is not authorized for "+perm)
+	resp := daemonErrorResponse(http.StatusForbidden, "token is not authorized for "+perm)
+	resp.Verdict = &protocol.ConnectionVerdict{
+		Reachability: protocol.ReachabilityReachable,
+		Auth:         protocol.AuthValid,
+		Scope:        protocol.ScopeInsufficient,
+		Liveness:     protocol.LivenessUnknown,
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 // sandboxScopeFilter returns nil when the caller may see every sandbox (trusted

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/agentlab/agentlab/internal/hostidentity"
+	"github.com/agentlab/agentlab/internal/protocol"
 )
 
 // Middleware provides HTTP authentication middleware that accepts both
@@ -84,7 +85,7 @@ func (m *Middleware) Wrap(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r == nil || r.URL == nil {
-			writeAuthError(w, http.StatusBadRequest, "invalid request")
+			writeAuthError(w, http.StatusBadRequest, "invalid request", "", nil)
 			return
 		}
 		identity, ok := m.authenticateRequest(w, r)
@@ -114,7 +115,7 @@ func (m *Middleware) WrapNetwork(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r == nil || r.URL == nil {
-			writeAuthError(w, http.StatusBadRequest, "invalid request")
+			writeAuthError(w, http.StatusBadRequest, "invalid request", "", nil)
 			return
 		}
 		identity, ok := m.authenticateRequest(w, r)
@@ -124,11 +125,11 @@ func (m *Middleware) WrapNetwork(next http.Handler) http.Handler {
 		if values := r.Header.Values(hostidentity.RequestHeader); len(values) > 0 && (r.URL.Path == "/v1" || strings.HasPrefix(r.URL.Path, "/v1/")) {
 			actual, err := hostidentity.Local()
 			if err != nil {
-				writeServerIdentityError(w, http.StatusServiceUnavailable, "v1/auth/server_identity_unavailable", "The server cannot verify its identity. Restore its machine identity before retrying.")
+				writeServerIdentityError(w, http.StatusServiceUnavailable, "v1/auth/server_identity_unavailable", "The server cannot verify its identity. Restore its machine identity before retrying.", authVerdict(protocol.AuthValid, protocol.ScopeInsufficient))
 				return
 			}
 			if len(values) != 1 || values[0] != actual {
-				writeServerIdentityError(w, http.StatusConflict, "v1/auth/server_identity_mismatch", "The request targets another server. Verify the original context before retrying.")
+				writeServerIdentityError(w, http.StatusConflict, "v1/auth/server_identity_mismatch", "The request targets another server. Verify the original context before retrying.", authVerdict(protocol.AuthValid, protocol.ScopeInsufficient))
 				return
 			}
 		}
@@ -140,10 +141,18 @@ func (m *Middleware) WrapNetwork(next http.Handler) http.Handler {
 	})
 }
 
-func writeServerIdentityError(w http.ResponseWriter, status int, code, action string) {
+func writeServerIdentityError(w http.ResponseWriter, status int, code, action string, verdict *protocol.ConnectionVerdict) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": action, "message": action, "code": code, "action": action, "state": "blocked", "requirement": "verified_server_identity"})
+	_ = json.NewEncoder(w).Encode(struct {
+		Error       string                      `json:"error"`
+		Message     string                      `json:"message"`
+		Code        string                      `json:"code"`
+		Action      string                      `json:"action"`
+		State       string                      `json:"state"`
+		Requirement string                      `json:"requirement"`
+		Verdict     *protocol.ConnectionVerdict `json:"verdict,omitempty"`
+	}{Error: action, Message: action, Code: code, Action: action, State: "blocked", Requirement: "verified_server_identity", Verdict: verdict})
 }
 
 // authenticateRequest performs CIDR and bearer-token authentication for /v1/*
@@ -159,14 +168,14 @@ func (m *Middleware) authenticateRequest(w http.ResponseWriter, r *http.Request)
 	}
 	// Check CIDR allowlist.
 	if !m.remoteAllowed(r.RemoteAddr) {
-		writeAuthError(w, http.StatusForbidden, "remote address not allowed")
+		writeAuthError(w, http.StatusForbidden, "remote address not allowed", codeRemoteAddress, authVerdict(protocol.AuthUnknown, protocol.ScopeInsufficient))
 		return nil, false
 	}
 	// Extract token from Authorization header.
 	tokenStr := extractBearerToken(r.Header.Get("Authorization"))
 	if tokenStr == "" {
 		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeAuthError(w, http.StatusUnauthorized, "missing bearer token")
+		writeAuthError(w, http.StatusUnauthorized, "missing bearer token", codeMissingBearerToken, authVerdict(protocol.AuthMissing, protocol.ScopeUnknown))
 		return nil, false
 	}
 	// Try SSH-signed token first, then fall back to legacy bearer token.
@@ -174,25 +183,37 @@ func (m *Middleware) authenticateRequest(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		if errors.Is(err, ErrTokenExpired) {
-			writeCredentialStatusError(w, http.StatusUnauthorized, "v1/auth/token_expired", "token expired", "obtain a new authorized credential before retrying", false)
+			writeCredentialStatusError(w, http.StatusUnauthorized, "v1/auth/token_expired", "token expired", "obtain a new authorized credential before retrying", false, authVerdict(protocol.AuthExpired, protocol.ScopeUnknown))
 			return nil, false
 		}
-		writeAuthError(w, http.StatusUnauthorized, err.Error())
+		writeAuthError(w, http.StatusUnauthorized, err.Error(), "", authVerdict(protocol.AuthInvalid, protocol.ScopeUnknown))
 		return nil, false
 	}
 	if identity.Token != nil && m.revocations != nil {
 		revoked, err := m.revocations.TokenRevoked(r.Context(), identity.Token.Claims.Issuer, identity.Token.Claims.TokenID)
 		if err != nil {
-			writeCredentialStatusError(w, http.StatusServiceUnavailable, "v1/auth/credential_status_unavailable", "credential status unavailable", "restore credential status storage before retrying the same request", true)
+			writeCredentialStatusError(w, http.StatusServiceUnavailable, "v1/auth/credential_status_unavailable", "credential status unavailable", "restore credential status storage before retrying the same request", true, authVerdict(protocol.AuthUnknown, protocol.ScopeUnknown))
 			return nil, false
 		}
 		if revoked {
 			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeCredentialStatusError(w, http.StatusUnauthorized, "v1/auth/token_revoked", "token revoked", "obtain a new authorized credential; do not retry this token", false)
+			writeCredentialStatusError(w, http.StatusUnauthorized, "v1/auth/token_revoked", "token revoked", "obtain a new authorized credential; do not retry this token", false, authVerdict(protocol.AuthRevoked, protocol.ScopeUnknown))
 			return nil, false
 		}
 	}
 	return identity, true
+}
+
+// authVerdict builds a verdict for an authentication failure: the transport
+// reached the daemon, the credential decision is auth, and liveness was not
+// probed.
+func authVerdict(auth, scope string) *protocol.ConnectionVerdict {
+	return &protocol.ConnectionVerdict{
+		Reachability: protocol.ReachabilityReachable,
+		Auth:         auth,
+		Scope:        scope,
+		Liveness:     protocol.LivenessUnknown,
+	}
 }
 
 // WithRevocationChecker configures the checker before handlers start serving.
@@ -325,13 +346,24 @@ func extractBearerToken(header string) string {
 	return strings.TrimSpace(header[len("bearer "):])
 }
 
-func writeAuthError(w http.ResponseWriter, status int, msg string) {
+func writeAuthError(w http.ResponseWriter, status int, msg, code string, verdict *protocol.ConnectionVerdict) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	_ = json.NewEncoder(w).Encode(struct {
+		Error   string                      `json:"error"`
+		Code    string                      `json:"code,omitempty"`
+		Verdict *protocol.ConnectionVerdict `json:"verdict,omitempty"`
+	}{Error: msg, Code: code, Verdict: verdict})
 }
 
-func writeCredentialStatusError(w http.ResponseWriter, status int, code, message, action string, retryable bool) {
+// Auth error codes emitted on the wire so clients can classify without
+// message sniffing. They mirror the daemon's v1/auth/* taxonomy.
+const (
+	codeMissingBearerToken = "v1/auth/missing_bearer_token"
+	codeRemoteAddress      = "v1/auth/remote_address_denied"
+)
+
+func writeCredentialStatusError(w http.ResponseWriter, status int, code, message, action string, retryable bool, verdict *protocol.ConnectionVerdict) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	requirement := "daemon_credential"
@@ -339,14 +371,15 @@ func writeCredentialStatusError(w http.ResponseWriter, status int, code, message
 		requirement = "credential_status_store"
 	}
 	_ = json.NewEncoder(w).Encode(struct {
-		Error       string `json:"error"`
-		Message     string `json:"message"`
-		Code        string `json:"code"`
-		Action      string `json:"action"`
-		Retryable   bool   `json:"retryable"`
-		State       string `json:"state"`
-		Requirement string `json:"requirement"`
-	}{Error: message, Message: message, Code: code, Action: action, Retryable: retryable, State: "blocked", Requirement: requirement})
+		Error       string                      `json:"error"`
+		Message     string                      `json:"message"`
+		Code        string                      `json:"code"`
+		Action      string                      `json:"action"`
+		Retryable   bool                        `json:"retryable"`
+		State       string                      `json:"state"`
+		Requirement string                      `json:"requirement"`
+		Verdict     *protocol.ConnectionVerdict `json:"verdict,omitempty"`
+	}{Error: message, Message: message, Code: code, Action: action, Retryable: retryable, State: "blocked", Requirement: requirement, Verdict: verdict})
 }
 
 func parseRemoteIP(remoteAddr string) net.IP {

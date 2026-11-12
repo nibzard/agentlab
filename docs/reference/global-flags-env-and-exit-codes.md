@@ -113,6 +113,11 @@ With `--json` set, errors are emitted as a single JSON object:
 {"error":"message","code":"...","message":"...","details":"..."}
 ```
 
+When the failure is classified along the four connection dimensions, a
+`verdict` object is added with `reachability`, `auth`, `scope`, and
+`liveness` values. See [agent-json-output.md](agent-json-output.md) for the
+value tables and `agentlab doctor reachability` to probe them directly.
+
 ## Exit codes
 
 | Code | Meaning |

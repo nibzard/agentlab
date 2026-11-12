@@ -35,6 +35,7 @@ Usage:
   agentlab skill show [--json]
   agentlab skill export [--out DIRECTORY] [--json]
   agentlab capabilities [--json]
+  agentlab [--endpoint URL] [--token TOKEN] [--socket PATH] [--json] [--timeout DURATION] doctor reachability [--sandbox <vmid>]
   agentlab job result JOB_ID [--out DIRECTORY] [--json]
   agentlab setup --host HOST --repo PATH [--plan] [--no-wait] [--request-id KEY]
   agentlab operation <show|resume|cancel> ID
@@ -123,7 +124,9 @@ Global Flags:
   --timeout       Request timeout (e.g. 30s, 2m)
 
 Errors:
-  When --json is set, errors are emitted as: {"error":"message","code":"...","message":"...","details":"..."}
+  When --json is set, errors are emitted as: {"error":"message","code":"...","message":"...","details":"...","verdict":{"reachability":"...","auth":"...","scope":"...","liveness":"..."}}
+  The verdict object is present when the failure was classified along the four
+  connection dimensions; run agentlab doctor reachability to probe them directly.
 
 Exit codes:
   0: Success or help displayed
