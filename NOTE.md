@@ -108,11 +108,11 @@ $ pveum user token add root@pam agentlab-api --privsep=0
 ├──────────────┼──────────────────────────────────────┤
 │ info         │ {"privsep":"0"}                      │
 ├──────────────┼──────────────────────────────────────┤
-│ value        │ 0d08f8bc-0a12-4072-8f18-264a33793bb9 │
+│ value        │ <token-uuid>                         │
 └──────────────┴──────────────────────────────────────┘
 
 # Add to config.yaml
-# proxmox_api_token: root@pam!agentlab-api=0d08f8bc-0a12-4072-8f18-264a33793bb9
+# proxmox_api_token: root@pam!agentlab-api=<token-uuid>
 ```
 
 ### Troubleshooting API Backend

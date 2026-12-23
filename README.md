@@ -277,10 +277,10 @@ pveum user token add root@pam agentlab-api --privsep=0
 
 # Output will show:
 # full-tokenid: root@pam!agentlab-api
-# value: 0d08f8bc-0a12-4072-8f18-264a33793bb9
+# value: <token-uuid>
 
 # Add to config
-proxmox_api_token: root@pam!agentlab-api=0d08f8bc-0a12-4072-8f18-264a33793bb9
+proxmox_api_token: root@pam!agentlab-api=<token-uuid>
 ```
 
 **Testing API Backend:**
